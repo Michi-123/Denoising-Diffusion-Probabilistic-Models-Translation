@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>Denoising Diffusion Probabilistic Models 日本語訳</title>
+<script>
+MathJax = {
+  tex: {
+    inlineMath: [['$', '$'], ['\\(', '\\)']],
+    displayMath: [['$$', '$$'], ['\\[', '\\]']]
+  }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+<style>
+  body { font-family: "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif; line-height: 1.8; max-width: 900px; margin: 0 auto; padding: 2em; color: #222; }
+  h1 { border-bottom: 2px solid #333; padding-bottom: 0.3em; }
+  h2 { border-left: 5px solid #4a6fa5; padding-left: 0.5em; margin-top: 2em; }
+  h3 { border-left: 3px solid #888; padding-left: 0.5em; margin-top: 1.5em; }
+  .figure-ref { background: #f0f4f8; border: 1px dashed #4a6fa5; padding: 0.8em 1em; margin: 1em 0; border-radius: 4px; }
+  .abstract { background: #fafafa; border: 1px solid #ddd; padding: 1em 1.5em; border-radius: 4px; }
+  table { border-collapse: collapse; margin: 1em 0; }
+  th, td { border: 1px solid #ccc; padding: 0.4em 0.8em; }
+  th { background: #eef2f7; }
+  .algorithm { background: #f7f9fc; border: 1px solid #c5d0de; padding: 1em; border-radius: 4px; font-family: monospace; white-space: pre-wrap; }
+  .note { color: #666; font-size: 0.9em; }
+</style>
+</head>
+<body>
+
+<h1>Denoising Diffusion Probabilistic Models</h1>
+
+<p><strong>著者：</strong>Jonathan Ho (UC Berkeley), Ajay Jain (UC Berkeley), Pieter Abbeel (UC Berkeley)</p>
+<p><strong>arXiv:</strong> 2006.11239v2 [cs.LG] 16 Dec 2020</p>
+<p><strong>会議：</strong>34th Conference on Neural Information Processing Systems (NeurIPS 2020), Vancouver, Canada.</p>
+
+<h2>Abstract（要旨）</h2>
+<div class="abstract">
+<p>我々は、非平衡熱力学の考察に触発された潜在変数モデルのクラスである拡散確率モデル（diffusion probabilistic models）を用いて、高品質な画像合成結果を示す。最良の結果は、拡散確率モデルとLangevin動力学を用いたデノイジングスコアマッチングとの新たな関連に基づいて設計された重み付き変分下界で訓練することで得られる。また、我々のモデルは、自己回帰デコーディングの一般化として解釈可能な漸進的な損失あり圧縮スキームを自然に備える。無条件CIFAR10データセットにおいて、Inceptionスコア9.46、最先端のFIDスコア3.17を得る。256×256 LSUNにおいては、ProgressiveGANと同程度のサンプル品質を得る。実装は https://github.com/hojonathanho/diffusion で公開している。</p>
+</div>
+
+<h2>1 Introduction（はじめに）</h2>
+
+<p>あらゆる種類の深層生成モデルは、最近、多様なデータモダリティにおいて高品質なサンプルを示している。生成敵対ネットワーク（GAN）、自己回帰モデル、フロー、変分自己符号化器（VAE）は印象的な画像・音声サンプルを合成しており [14, 27, 3, 58, 38, 25, 10, 32, 44, 57, 26, 33, 45]、エネルギーに基づくモデリングとスコアマッチングにおいても、GANに匹敵する画像を生成する顕著な進歩があった [11, 55]。</p>
+
+<div class="figure-ref">
+<strong>図1：</strong>CelebA-HQ 256×256（左）および無条件CIFAR10（右）における生成サンプル。
+</div>
+
+<p>本論文は、拡散確率モデル [53] における進展を提示する。拡散確率モデル（以下、簡潔に「拡散モデル」と呼ぶ）は、変分推論を用いて訓練されるパラメータ化されたマルコフ連鎖であり、有限時間後にデータに一致するサンプルを生成する。この連鎖の遷移は、データに徐々にノイズを加えて信号が破壊されるまで進める拡散過程を逆方向に辿るように学習される。拡散が少量のガウスノイズから成る場合、サンプリング連鎖の遷移も条件付きガウス分布に設定すれば十分であり、特に単純なニューラルネットワークのパラメータ化が可能になる。</p>
+
+<p>拡散モデルは定義が簡単で訓練も効率的だが、我々の知る限り、高品質なサンプルを生成できるという実証はこれまでなかった。我々は、拡散モデルが実際に高品質なサンプルを生成でき、他の種類の生成モデルに関する公表結果よりも優れる場合があることを示す（第4節）。さらに、拡散モデルのある種のパラメータ化が、訓練中の複数ノイズレベルに対するデノイジングスコアマッチング、およびサンプリング中のアニールされたLangevin動力学との等価性を明らかにすることを示す（第3.2節）[55, 61]。我々はこのパラメータ化を用いて最良のサンプル品質結果を得たため（第4.2節）、この等価性を主要な貢献の一つと考える。</p>
+
+<p>サンプル品質にもかかわらず、我々のモデルは他の尤度ベースモデルと比較して競争力のある対数尤度を持たない（ただし、エネルギーに基づくモデルやスコアマッチングに対してアニール重要度サンプリングが報告した大きな推定値よりは良い対数尤度を持つ）[11, 55]。我々のモデルの損失なし符号長の大部分は、知覚できない画像の詳細を記述するために消費されることを見出した（第4.3節）。我々はこの現象を損失あり圧縮の言葉でより洗練された分析を提示し、拡散モデルのサンプリング手続きが、自己回帰モデルで通常可能なものを大きく一般化するビット順序に沿った自己回帰デコーディングに似た、一種の漸進的デコーディングであることを示す。</p>
+
+<h2>2 Background（背景）</h2>
+
+<p>拡散モデル [53] は、$p_{\theta}(\mathbf{x}_0) := \int p_{\theta}(\mathbf{x}_{0:T}) d\mathbf{x}_{1:T}$ の形の潜在変数モデルであり、$\mathbf{x}_1, \ldots, \mathbf{x}_T$ はデータ $\mathbf{x}_0 \sim q(\mathbf{x}_0)$ と同じ次元の潜在変数である。同時分布 $p_{\theta}(\mathbf{x}_{0:T})$ は逆過程（reverse process）と呼ばれ、$p(\mathbf{x}_T) = \mathcal{N}(\mathbf{x}_T; \mathbf{0}, \mathbf{I})$ から始まる学習されたガウス遷移を持つマルコフ連鎖として定義される：</p>
+
+$$p_{\theta}(\mathbf{x}_{0:T}) := p(\mathbf{x}_T) \prod_{t=1}^{T} p_{\theta}(\mathbf{x}_{t-1} | \mathbf{x}_t), \quad p_{\theta}(\mathbf{x}_{t-1} | \mathbf{x}_t) := \mathcal{N}(\mathbf{x}_{t-1}; \boldsymbol{\mu}_{\theta}(\mathbf{x}_t, t), \boldsymbol{\Sigma}_{\theta}(\mathbf{x}_t, t)) \tag{1}$$
+
+<p>拡散モデルを他の種類の潜在変数モデルと区別するのは、近似事後分布 $q(\mathbf{x}_{1:T}|\mathbf{x}_0)$（順過程または拡散過程と呼ばれる）が、分散スケジュール $\beta_1,\ldots,\beta_T$ に従ってデータに徐々にガウスノイズを加えるマルコフ連鎖に固定されている点である：</p>
+
+$$q(\mathbf{x}_{1:T} | \mathbf{x}_0) := \prod_{t=1}^{T} q(\mathbf{x}_t | \mathbf{x}_{t-1}), \quad q(\mathbf{x}_t | \mathbf{x}_{t-1}) := \mathcal{N}(\mathbf{x}_t; \sqrt{1-\beta_t}\mathbf{x}_{t-1}, \beta_t \mathbf{I}) \tag{2}$$
+
+<p>訓練は、負の対数尤度に対する通常の変分下界を最適化することで行われる：</p>
+
+$$\mathbb{E}[-\log p_{\theta}(\mathbf{x}_0)] \leq \mathbb{E}_q\left[-\log \frac{p_{\theta}(\mathbf{x}_{0:T})}{q(\mathbf{x}_{1:T}|\mathbf{x}_0)}\right] = \mathbb{E}_q\left[-\log p(\mathbf{x}_T) - \sum_{t \geq 1} \log \frac{p_{\theta}(\mathbf{x}_{t-1}|\mathbf{x}_t)}{q(\mathbf{x}_t|\mathbf{x}_{t-1})}\right] =: L \tag{3}$$
+
+<p>順過程の分散 $\beta_t$ は再パラメータ化 [33] するか、ハイパーパラメータとして一定に保つことができる。また、逆過程の表現力は、$\beta_t$ が小さいときに両過程が同じ関数形式を持つため [53]、$p_{\theta}(\mathbf{x}_{t-1}|\mathbf{x}_t)$ におけるガウス条件付き分布の選択によって部分的に保証される。順過程の注目すべき性質は、任意のタイムステップ $t$ における $\mathbf{x}_t$ のサンプリングを閉形式で許容することである。表記 $\alpha_t := 1-\beta_t$ および $\bar{\alpha}_t := \prod_{s=1}^{t} \alpha_s$ を用いると、</p>
+
+$$q(\mathbf{x}_t | \mathbf{x}_0) = \mathcal{N}(\mathbf{x}_t; \sqrt{\bar{\alpha}_t}\mathbf{x}_0, (1-\bar{\alpha}_t)\mathbf{I}) \tag{4}$$
+
+<p>したがって、$L$ のランダムな項を確率的勾配降下法で最適化することで効率的な訓練が可能である。さらなる改善は、$L$（式3）を次のように書き換える分散還元から得られる：</p>
+
+$$\mathbb{E}_q\left[\underbrace{D_{\mathrm{KL}}(q(\mathbf{x}_T|\mathbf{x}_0) \| p(\mathbf{x}_T))}_{L_T} + \sum_{t>1} \underbrace{D_{\mathrm{KL}}(q(\mathbf{x}_{t-1}|\mathbf{x}_t, \mathbf{x}_0) \| p_{\theta}(\mathbf{x}_{t-1}|\mathbf{x}_t))}_{L_{t-1}} - \underbrace{\log p_{\theta}(\mathbf{x}_0|\mathbf{x}_1)}_{L_0}\right] \tag{5}$$
+
+<p>（詳細は付録Aを参照。項のラベルは第3節で用いる。）式(5)は、KLダイバージェンスを用いて $p_{\theta}(\mathbf{x}_{t-1}|\mathbf{x}_t)$ を順過程の事後分布と直接比較する。順過程の事後分布は $\mathbf{x}_0$ で条件付けると扱いやすい：</p>
+
+$$q(\mathbf{x}_{t-1}|\mathbf{x}_t, \mathbf{x}_0) = \mathcal{N}(\mathbf{x}_{t-1}; \tilde{\boldsymbol{\mu}}_t(\mathbf{x}_t, \mathbf{x}_0), \tilde{\beta}_t \mathbf{I}) \tag{6}$$
+
+<p>ここで、$\tilde{\mu}_t(\mathbf{x}_t,\mathbf{x}_0) := \frac{\sqrt{\bar{\alpha}_{t-1}}\beta_t}{1-\bar{\alpha}_t}\mathbf{x}_0 + \frac{\sqrt{\bar{\alpha}_t(1-\bar{\alpha}_{t-1})}}{1-\bar{\alpha}_t}\mathbf{x}_t$ および $\tilde{\beta}_t := \frac{1-\bar{\alpha}_{t-1}}{1-\bar{\alpha}_t}\beta_t$ である（式7）。</p>
+
+<p>したがって、式(5)のすべてのKLダイバージェンスはガウス分布間の比較であるため、高分散なモンテカルロ推定の代わりに、Rao-Blackwell化された形で閉形式表現を用いて計算できる。</p>
+
+<h2>3 Diffusion models and denoising autoencoders（拡散モデルとデノイジング自己符号化器）</h2>
+
+<p>拡散モデルは潜在変数モデルの制限されたクラスのように見えるかもしれないが、実装において多くの自由度を許す。順過程の分散 $\beta_t$ と、逆過程のモデルアーキテクチャおよびガウス分布のパラメータ化を選択する必要がある。我々の選択を導くために、拡散モデルとデノイジングスコアマッチングとの新たな明示的な関連を確立し（第3.2節）、拡散モデルに対する単純化された重み付き変分下界目的関数を導出する（第3.4節）。最終的に、我々のモデル設計は単純さと経験的結果によって正当化される（第4節）。議論は式(5)の項ごとに分類する。</p>
+
+<h3>3.1 Forward process and $L_T$（順過程と $L_T$）</h3>
+
+<p>順過程の分散 $\beta_t$ が再パラメータ化によって学習可能であるという事実は無視し、代わりに定数に固定する（詳細は第4節を参照）。したがって、我々の実装では近似事後分布 $q$ は学習可能なパラメータを持たないため、$L_T$ は訓練中は定数であり、無視できる。</p>
+
+<h3>3.2 Reverse process and $L_{1:T-1}$（逆過程と $L_{1:T-1}$）</h3>
+
+<p>次に、$1 < t \leq T$ に対する $p_{\theta}(\mathbf{x}_{t-1}|\mathbf{x}_t) = \mathcal{N}(\mathbf{x}_{t-1};\boldsymbol{\mu}_{\theta}(\mathbf{x}_t,t),\boldsymbol{\Sigma}_{\theta}(\mathbf{x}_t,t))$ における我々の選択を議論する。まず、$\boldsymbol{\Sigma}_{\theta}(\mathbf{x}_t,t) = \sigma_t^2\mathbf{I}$ を訓練されない時間依存の定数に設定する。実験的には、$\sigma_t^2 = \beta_t$ と $\sigma_t^2 = \bar{\beta}_t = \frac{1-\bar{\alpha}_{t-1}}{1-\bar{\alpha}_t}\beta_t$ の両方が同様の結果をもたらした。前者は $\mathbf{x}_0 \sim \mathcal{N}(\mathbf{0},\mathbf{I})$ に対して最適であり、後者は $\mathbf{x}_0$ が決定的に一点に設定される場合に最適である。これらは、座標ごとに単位分散を持つデータに対する逆過程のエントロピーの上限と下限に対応する2つの極端な選択である [53]。</p>
+
+<p>次に、平均 $\boldsymbol{\mu}_{\theta}(\mathbf{x}_t,t)$ を表現するために、以下の $L_t$ の分析に動機付けられた特定のパラメータ化を提案する。$p_{\theta}(\mathbf{x}_{t-1}|\mathbf{x}_t) = \mathcal{N}(\mathbf{x}_{t-1};\boldsymbol{\mu}_{\theta}(\mathbf{x}_t,t),\sigma_t^2\mathbf{I})$ とすると、次のように書ける：</p>
+
+$$L_{t-1} = \mathbb{E}_q\left[\frac{1}{2\sigma_t^2}\|\tilde{\boldsymbol{\mu}}_t(\mathbf{x}_t,\mathbf{x}_0) - \boldsymbol{\mu}_{\theta}(\mathbf{x}_t,t)\|^2\right] + C \tag{8}$$
+
+<p>ここで $C$ は $\theta$ に依存しない定数である。したがって、$\boldsymbol{\mu}_{\theta}$ の最も直接的なパラメータ化は、順過程の事後平均 $\tilde{\boldsymbol{\mu}}_t$ を予測するモデルであることがわかる。しかし、式(4)を $\mathbf{x}_t(\mathbf{x}_0,\epsilon) = \sqrt{\bar{\alpha}_t}\mathbf{x}_0 + \sqrt{1-\bar{\alpha}_t}\epsilon$（$\epsilon \sim \mathcal{N}(\mathbf{0},\mathbf{I})$）と再パラメータ化し、順過程の事後分布の公式(7)を適用することで、式(8)をさらに展開できるか：</p>
+
+$$L_{t-1} - C = \mathbb{E}_{\mathbf{x}_0,\epsilon}\left[\frac{1}{2\sigma_t^2}\left\|\tilde{\boldsymbol{\mu}}_t\left(\mathbf{x}_t(\mathbf{x}_0,\boldsymbol{\epsilon}), \frac{1}{\sqrt{\bar{\alpha}_t}}(\mathbf{x}_t(\mathbf{x}_0,\boldsymbol{\epsilon}) - \sqrt{1-\bar{\alpha}_t}\boldsymbol{\epsilon})\right) - \boldsymbol{\mu}_{\theta}(\mathbf{x}_t(\mathbf{x}_0,\boldsymbol{\epsilon}), t)\right\|^2\right] \tag{9}$$
+
+$$= \mathbb{E}_{\mathbf{x}_0,\epsilon}\left[\frac{1}{2\sigma_t^2}\left\|\frac{1}{\sqrt{\alpha_t}}\left(\mathbf{x}_t(\mathbf{x}_0,\boldsymbol{\epsilon}) - \frac{\beta_t}{\sqrt{1-\bar{\alpha}_t}}\boldsymbol{\epsilon}\right) - \boldsymbol{\mu}_{\theta}(\mathbf{x}_t(\mathbf{x}_0,\boldsymbol{\epsilon}), t)\right\|^2\right] \tag{10}$$
+
+<div class="algorithm">
+<strong>アルゴリズム1：訓練</strong>
+1: repeat
+2:   $\mathbf{x}_0 \sim q(\mathbf{x}_0)$
+3:   $t \sim \text{Uniform}(\{1, \dots, T\})$
+4:   $\boldsymbol{\epsilon} \sim \mathcal{N}(\mathbf{0}, \mathbf{I})$
+5:   勾配降下ステップを実行：
+     $\nabla_{\theta} \left\| \boldsymbol{\epsilon} - \boldsymbol{\epsilon}_{\theta}(\sqrt{\bar{\alpha}_t}\mathbf{x}_0 + \sqrt{1-\bar{\alpha}_t}\boldsymbol{\epsilon}, t) \right\|^2$
+6: until 収束
+
+<strong>アルゴリズム2：サンプリング</strong>
+1: $\mathbf{x}_T \sim \mathcal{N}(\mathbf{0}, \mathbf{I})$
+2: for $t = T, \dots, 1$ do
+3:   $\mathbf{z} \sim \mathcal{N}(\mathbf{0}, \mathbf{I})$ if $t > 1$, else $\mathbf{z} = \mathbf{0}$
+4:   $\mathbf{x}_{t-1} = \frac{1}{\sqrt{\alpha_t}}\left(\mathbf{x}_t - \frac{1-\alpha_t}{\sqrt{1-\bar{\alpha}_t}}\boldsymbol{\epsilon}_{\theta}(\mathbf{x}_t, t)\right) + \sigma_t \mathbf{z}$
+5: end for
+6: return $\mathbf{x}_0$
+</div>
+
+<p>式(10)は、$\mu_{\theta}$ が $\mathbf{x}_t$ が与えられたときに $\frac{1}{\sqrt{\alpha_t}}\left(\mathbf{x}_t - \frac{\beta_t}{\sqrt{1-\bar{\alpha}_t}}\boldsymbol{\epsilon}\right)$ を予測しなければならないことを明らかにする。$\mathbf{x}_t$ はモデルへの入力として利用可能であるため、次のパラメータ化を選択できる：</p>
+
+$$\boldsymbol{\mu}_{\theta}(\mathbf{x}_t, t) = \tilde{\boldsymbol{\mu}}_t\left(\mathbf{x}_t, \frac{1}{\sqrt{\bar{\alpha}_t}}(\mathbf{x}_t - \sqrt{1-\bar{\alpha}_t}\boldsymbol{\epsilon}_{\theta}(\mathbf{x}_t))\right) = \frac{1}{\sqrt{\alpha_t}}\left(\mathbf{x}_t - \frac{\beta_t}{\sqrt{1-\bar{\alpha}_t}}\boldsymbol{\epsilon}_{\theta}(\mathbf{x}_t, t)\right) \tag{11}$$
+
+<p>ここで $\epsilon_{\theta}$ は $\mathbf{x}_t$ から $\epsilon$ を予測することを意図した関数近似器である。$\mathbf{x}_{t-1} \sim p_{\theta}(\mathbf{x}_{t-1}|\mathbf{x}_t)$ をサンプリングすることは、$\mathbf{x}_{t-1} = \frac{1}{\sqrt{\alpha_t}}\left(\mathbf{x}_t - \frac{\beta_t}{\sqrt{1-\bar{\alpha}_t}}\boldsymbol{\epsilon}_{\theta}(\mathbf{x}_t, t)\right) + \sigma_t \mathbf{z}$（$\mathbf{z} \sim \mathcal{N}(\mathbf{0},\mathbf{I})$）を計算することである。完全なサンプリング手続き（アルゴリズム2）は、$\epsilon_{\theta}$ をデータ密度の学習された勾配として持つLangevin動力学に似ている。さらに、パラメータ化(11)では、式(10)は次のように単純化される：</p>
+
+$$\mathbb{E}_{\mathbf{x}_0,\boldsymbol{\epsilon}}\left[\frac{\beta_t^2}{2\sigma_t^2\alpha_t(1-\bar{\alpha}_t)}\left\|\boldsymbol{\epsilon} - \boldsymbol{\epsilon}_{\theta}(\sqrt{\bar{\alpha}_t}\mathbf{x}_0 + \sqrt{1-\bar{\alpha}_t}\boldsymbol{\epsilon}, t)\right\|^2\right] \tag{12}$$
+
+<p>これは、$t$ でインデックス付けられた複数のノイズスケールに対するデノイジングスコアマッチングに似ている [55]。式(12)はLangevin様逆過程(11)の変分下界の（一項）に等しいため、デノイジングスコアマッチングに似た目的関数を最適化することは、変分推論を用いてLangevin動力学に似たサンプリング連鎖の有限時間周辺分布をフィットすることと等価であることがわかる。</p>
+
+<p>要約すると、逆過程の平均関数近似器 $\mu_{\theta}$ を訓練して $\tilde{\mu}_t$ を予測させることも、パラメータ化を変更して $\epsilon$ を予測させることもできる。（$\mathbf{x}_0$ を予測する可能性もあるが、我々の初期の実験ではサンプル品質が悪化することがわかった。）$\epsilon$ 予測パラメータ化がLangevin動力学に似ており、拡散モデルの変分下界をデノイジングスコアマッチングに似た目的関数に単純化することを示した。それでもなお、それは $p_{\theta}(\mathbf{x}_{t-1}|\mathbf{x}_t)$ の単なる別のパラメータ化であるため、第4節のアブレーションで $\epsilon$ の予測と $\tilde{\mu}_t$ の予測を比較し、その有効性を検証する。</p>
+
+<h3>3.3 Data scaling, reverse process decoder, and $L_0$（データスケーリング、逆過程デコーダ、および $L_0$）</h3>
+
+<p>画像データは $\{0,1,\dots,255\}$ の整数から成り、$[-1,1]$ に線形にスケーリングされるものと仮定する。これにより、ニューラルネットワークの逆過程が標準正規事前分布 $p(\mathbf{x}_T)$ から始まる一貫したスケールの入力上で動作することが保証される。離散対数尤度を得るために、逆過程の最後の項を、ガウス分布 $\mathcal{N}(\mathbf{x}_0;\boldsymbol{\mu}_{\theta}(\mathbf{x}_1,1),\sigma_1^2\mathbf{I})$ から導出される独立な離散デコーダに設定する：</p>
+
+$$p_{\theta}(\mathbf{x}_0 | \mathbf{x}_1) = \prod_{i=1}^{D} \int_{\delta_-(x_0^i)}^{\delta_+(x_0^i)} \mathcal{N}(x; \mu_{\theta}^i(\mathbf{x}_1,1), \sigma_1^2) dx \tag{13}$$
+
+$$\delta_+(x) = \begin{cases} \infty & \text{if } x = 1 \\ x + \frac{1}{255} & \text{if } x < 1 \end{cases}, \quad \delta_-(x) = \begin{cases} -\infty & \text{if } x = -1 \\ x - \frac{1}{255} & \text{if } x > -1 \end{cases}$$
+
+<p>ここで $D$ はデータ次元であり、上付き文字 $i$ は1つの座標の抽出を示す。（代わりに条件付き自己回帰モデルのようなより強力なデコーダを組み込むことも容易だが、将来の課題とする。）VAEデコーダや自己回帰モデルで用いられる離散化された連続分布と同様に [34, 52]、ここでの選択は、データにノイズを加えたりスケーリング操作のヤコビアンを対数尤度に組み込んだりすることなく、変分下界が離散データの損失なし符号長であることを保証する。サンプリングの最後に、$\mu_{\theta}(\mathbf{x}_1,1)$ をノイズなしで表示する。</p>
+
+<h3>3.4 Simplified training objective（単純化された訓練目的関数）</h3>
+
+<p>上記で定義された逆過程とデコーダを用いると、式(12)および(13)から導出される項から成る変分下界は、$\theta$ に関して明らかに微分可能であり、訓練に使用できる。しかし、変分下界の次の変種で訓練することがサンプル品質に有益（かつ実装が単純）であることを見出した：</p>
+
+$$L_{\text{simple}}(\theta) := \mathbb{E}_{t,\mathbf{x}_0,\boldsymbol{\epsilon}}\left[\left\|\boldsymbol{\epsilon} - \boldsymbol{\epsilon}_{\theta}(\sqrt{\bar{\alpha}_t}\mathbf{x}_0 + \sqrt{1-\bar{\alpha}_t}\boldsymbol{\epsilon}, t)\right\|^2\right] \tag{14}$$
+
+<p>ここで $t$ は1から $T$ の間で一様である。$t=1$ の場合は、離散デコーダ定義(13)の積分をガウス確率密度関数×ビン幅で近似し、$\sigma_1^2$ と端効果を無視した $L_0$ に対応する。$t>1$ の場合は、式(12)の重みなしバージョンに対応し、NCSNデノイジングスコアマッチングモデル [55] が用いる損失重み付けに類似する。（順過程の分散 $\beta_t$ は固定されているため、$L_T$ は現れない。）アルゴリズム1は、この単純化された目的関数を用いた完全な訓練手続きを示す。</p>
+
+<p>我々の単純化された目的関数(14)は式(12)の重み付けを捨てるため、標準的な変分下界と比較して再構成の異なる側面を強調する重み付き変分下界である [18, 22]。特に、第4節の拡散過程の設定により、単純化された目的関数は小さい $t$ に対応する損失項を下方重み付けする。これらの項は非常に少量のノイズでデータをデノイズするようにネットワークを訓練するため、ネットワークがより大きい $t$ の項でのより困難なデノイジングタスクに集中できるように下方重み付けすることが有益である。実験では、この再重み付けがより良いサンプル品質につながることを見る。</p>
+
+<h2>4 Experiments（実験）</h2>
+
+<p>すべての実験で $T=1000$ と設定し、サンプリング中に必要なニューラルネットワーク評価回数が以前の研究 [53, 55] と一致するようにした。順過程の分散を $\beta_1 = 10^{-4}$ から $\beta_T = 0.02$ まで線形に増加する定数に設定した。これらの定数は $[-1,1]$ にスケーリングされたデータに対して小さいように選ばれ、逆過程と順過程がほぼ同じ関数形式を持つことを保証しつつ、$\mathbf{x}_T$ での信号対雑音比を可能な限り小さく保つ（我々の実験では $L_T = D_{\mathrm{KL}}(q(\mathbf{x}_T|\mathbf{x}_0) \| \mathcal{N}(\mathbf{0},\mathbf{I})) \approx 10^{-5}$ bits per dimension）。</p>
+
+<p>逆過程を表現するために、全体を通してグループ正規化を用いた、マスクなしPixelCNN++ [52, 48] に似たU-Netバックボーンを使用する [66]。パラメータは時間を超えて共有され、時間はTransformerの正弦波位置埋め込み [60] を用いてネットワークに指定される。$16 \times 16$ の特徴マップ解像度で自己注意を用いる [63, 60]。詳細は付録Bを参照。</p>
+
+<h3>4.1 Sample quality（サンプル品質）</h3>
+
+<p>表1はCIFAR10におけるInceptionスコア、FIDスコア、負の対数尤度（損失なし符号長）を示す。FIDスコア3.17により、我々の無条件モデルは文献中のほとんどのモデル（クラス条件付きモデルを含む）よりも優れたサンプル品質を達成する。FIDスコアは標準的な慣行に従い訓練セットに対して計算した。テストセットに対して計算するとスコアは5.24であり、それでも文献中の多くの訓練セットFIDスコアより良い。</p>
+
+<table>
+<caption><strong>表1：</strong>CIFAR10の結果。NLLはbits/dimで測定。</caption>
+<tr><th>Model</th><th>IS</th><th>FID</th><th>NLL Test (Train)</th></tr>
+<tr><td colspan="4"><strong>Conditional</strong></td></tr>
+<tr><td>EBM [11]</td><td>8.30</td><td>37.9</td><td></td></tr>
+<tr><td>JEM [17]</td><td>8.76</td><td>38.4</td><td></td></tr>
+<tr><td>BigGAN [3]</td><td>9.22</td><td>14.73</td><td></td></tr>
+<tr><td>StyleGAN2 + ADA (v1) [29]</td><td>10.06</td><td>2.67</td><td></td></tr>
+<tr><td colspan="4"><strong>Unconditional</strong></td></tr>
+<tr><td>Diffusion (original) [53]</td><td></td><td></td><td>$\leq 5.40$</td></tr>
+<tr><td>Gated PixelCNN [59]</td><td>4.60</td><td>65.93</td><td>3.03 (2.90)</td></tr>
+<tr><td>Sparse Transformer [7]</td><td></td><td></td><td>2.80</td></tr>
+<tr><td>PixelIQN [43]</td><td>5.29</td><td>49.46</td><td></td></tr>
+<tr><td>EBM [11]</td><td>6.78</td><td>38.2</td><td></td></tr>
+<tr><td>NCSNv2 [56]</td><td></td><td>31.75</td><td></td></tr>
+<tr><td>NCSN [55]</td><td>$8.87 \pm 0.12$</td><td>25.32</td><td></td></tr>
+<tr><td>SNGAN [39]</td><td>$8.22 \pm 0.05$</td><td>21.7</td><td></td></tr>
+<tr><td>SNGAN-DDLS [4]</td><td>$9.09 \pm 0.10$</td><td>15.42</td><td></td></tr>
+<tr><td>StyleGAN2 + ADA (v1) [29]</td><td>$9.74 \pm 0.05$</td><td>3.26</td><td></td></tr>
+<tr><td>Ours (L, fixed isotropic $\Sigma$)</td><td>$7.67 \pm 0.13$</td><td>13.51</td><td>$\leq 3.70\ (3.69)$</td></tr>
+<tr><td>Ours ($L_{\text{simple}}$)</td><td>$9.46 \pm 0.11$</td><td>3.17</td><td>$\leq 3.75\ (3.72)$</td></tr>
+</table>
+
+<table>
+<caption><strong>表2：</strong>無条件CIFAR10の逆過程パラメータ化と訓練目的関数のアブレーション。空欄は訓練が不安定で、範囲外のスコアで低品質サンプルを生成したことを示す。</caption>
+<tr><th>Objective</th><th>IS</th><th>FID</th></tr>
+<tr><td colspan="3">$\bar{\mu}$ prediction (baseline)</td></tr>
+<tr><td>L, learned diagonal $\Sigma$</td><td>7.28±0.10</td><td>23.69</td></tr>
+<tr><td>L, fixed isotropic $\Sigma$</td><td>8.06±0.09</td><td>13.22</td></tr>
+<tr><td>$\|\bar{\mu}-\bar{\mu}_{\theta}\|^2$</td><td>-</td><td>-</td></tr>
+<tr><td colspan="3">$\epsilon$ prediction (ours)</td></tr>
+<tr><td>L, learned diagonal $\Sigma$</td><td>-</td><td>-</td></tr>
+<tr><td>L, fixed isotropic $\Sigma$</td><td>7.67±0.13</td><td>13.51</td></tr>
+<tr><td>$\|\bar{\epsilon}-\epsilon_{\theta}\|^2 (L_{\text{simple}})$</td><td>9.46±0.11</td><td>3.17</td></tr>
+</table>
+
+<div class="figure-ref">
+<strong>図2：</strong>本論文で考慮する有向グラフィカルモデル。
+</div>
+
+<p class="note">※本文は提供されたPDFの範囲（第5ページ途中まで）に基づく翻訳です。第4.1節の続き（4.2節以降）、謝辞、参考文献、付録は含まれていません。</p>
+
+</body>
+</html>
